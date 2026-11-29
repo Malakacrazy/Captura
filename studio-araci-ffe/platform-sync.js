@@ -14,10 +14,12 @@
 // páginas) — funções globais de propósito, mesmo padrão de categories.js
 // nesta extensão (sem bundler, sem módulos ES).
 //
-// Só os campos que existem no catálogo da plataforma são enviados: sku,
-// category, unit, ambiente e obs são conceitos do orçamento desta
-// extensão, sem equivalente em Product/ProductSpecification hoje (qty
-// SIM é enviado, mas como ProductSpecification.quantity, não em Product).
+// Campos enviados: nome, marca (supplier), preço, dimensões, imagem, URL,
+// sku, unidade e categoria vão para Product; quantidade e obs vão para a
+// ProductSpecification de cada ambiente (obs vira `notes`, observação
+// interna do estúdio que nunca aparece no link do cliente). sku/unit/notes
+// exigem a plataforma da Onda 1 (29 nov 2026); uma API mais antiga
+// simplesmente ignora esses campos (o zod descarta chave desconhecida).
 
 const PLATFORM_SETTINGS_KEYS = ['platformApiUrl', 'platformApiKey'];
 
@@ -60,8 +62,21 @@ function toPlatformProduct(p) {
   if (p.dims) product.dimensions = String(p.dims).trim();
   if (isHttpUrl(p.img)) product.imageUrl = p.img;
   if (isHttpUrl(p.url)) product.sourceUrl = p.url;
+  if (typeof p.sku === 'string' && p.sku.trim()) product.sku = p.sku.trim().slice(0, 120);
+  if (typeof p.unit === 'string' && p.unit.trim()) product.unit = p.unit.trim().slice(0, 40);
+  const categoryLabel = platformCategoryLabel(p.category);
+  if (categoryLabel) product.category = categoryLabel;
 
   return product;
+}
+
+// A plataforma guarda categoria como texto livre; manda o rótulo de
+// exibição ("Louças e Metais"), não o id interno da extensão. categories.js
+// só é carregado na Biblioteca (de onde o envio acontece), daí o typeof.
+function platformCategoryLabel(categoryId) {
+  if (!categoryId || typeof STUDIO_ARACI_CATEGORIES === 'undefined') return null;
+  const found = STUDIO_ARACI_CATEGORIES.find((c) => c.id === categoryId);
+  return found ? found.label : null;
 }
 
 async function platformFetch(path, apiUrl, apiKey, init = {}) {
@@ -234,7 +249,8 @@ async function sendProductsToPlatform(products, projectId) {
 
       const specData = {
         quantity: Math.max(1, Math.floor(Number(raw.qty) || 1)),
-        ...(product.price ? { unitPrice: product.price } : {})
+        ...(product.price ? { unitPrice: product.price } : {}),
+        ...(typeof raw.obs === 'string' && raw.obs.trim() ? { notes: raw.obs.trim().slice(0, 2000) } : {})
       };
 
       let placedInAtLeastOneArea = false;
